@@ -11,7 +11,8 @@ import SwiftUI
 struct PianoTranscriberApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            LiveTranscriptionView()
         }
+        .windowResizability(.contentMinSize)
     }
 }
