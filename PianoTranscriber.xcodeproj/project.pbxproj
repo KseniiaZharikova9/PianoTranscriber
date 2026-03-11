@@ -8,6 +8,7 @@
 
 /* Begin PBXFileReference section */
 		180A2DC02F60B67000EF820D /* PianoTranscriber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PianoTranscriber.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		18F3D10C2F6219840076899B /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -34,6 +35,7 @@
 			children = (
 				180A2DC22F60B67000EF820D /* PianoTranscriber */,
 				180A2DC12F60B67000EF820D /* Products */,
+				18F3D10C2F6219840076899B /* README.md */,
 			);
 			sourceTree = "<group>";
 		};
