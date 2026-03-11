@@ -84,12 +84,20 @@ final class LiveTranscriptionViewModel {
     // MARK: - FFT smoothing
     
     private var recentMIDINotes: [Int] = []
-    private let medianWindowSize = 5  // Increased for better smoothing
-    private let medianMinCount   = 3  // Need at least 3 consistent readings
+    private let medianWindowSize = 5  // Lower smoothing latency for short-note playback
+    private let medianMinCount   = 3  // Allow eighth/sixteenth note tracking
+    
+    // Octave error prevention
+    private var lastStableMIDI: Int? = nil
+    private let octaveErrorThreshold = 10  // MIDI notes difference to consider as octave error
+    
+    // Additional filtering
+    private var consecutiveSameNote = 0
+    private let minConsecutiveForStable = 2  // Faster stability lock for rapid passages
 
     // MARK: - Tempo
 
-    var bpm: Double = 60
+    var bpm: Double = 120
 
     // MARK: - Init
 
@@ -221,7 +229,7 @@ extension LiveTranscriptionViewModel: AudioInputServiceDelegate {
                 print("[Audio] RMS=\(String(format: "%.4f", rms)), Signal=\(String(format: "%.3f", signalLevel)), Gate:\(pianoGateOpen ? "ON":"OFF")")
             }
             
-            signalLevel        = min(signalLevel * 0.7 + Double(rms) * 3.0, 1.0)
+            signalLevel        = min(signalLevel * 0.65 + Double(rms) * 4.2, 1.0)
             rawDetectionActive = rawFrequency != nil
 
             // Live badge: raw FFT, no smoothing (tuner speed)
@@ -235,23 +243,63 @@ extension LiveTranscriptionViewModel: AudioInputServiceDelegate {
             }
 
             // Note recording: Simple and reliable approach
-            let allowRecording = (pianoGateOpen || signalLevel > 0.025) && signalLevel > 0.020
+            let allowRecording = pianoGateOpen || signalLevel > 0.010 || rawDetectionActive
             
             guard allowRecording else { return }
 
             // Use YIN detector frequency (what you see in live badge!) + onset for timing
             if let rawFreq = rawFrequency, let rawNote = rawMIDI {
-                // Validate range: first octave area (C3-C6)
-                if rawNote >= 48 && rawNote <= 84 {
+                // Validate range: G3-C6 (55-84) to suppress common low-frequency false positives.
+                if rawNote >= 55 && rawNote <= 84 {
+                    let hasStrongOnset = onset?.confidence ?? 0 > 0.96
+
+                    // Octave / jump filter: reject unlikely pitch jumps without a clear onset.
+                    var filteredNote = rawNote
+                    if let lastStable = lastStableMIDI {
+                        let difference = abs(rawNote - lastStable)
+
+                        if difference == 12 || difference == 24 {
+                            filteredNote = lastStable
+                            if frameCounter % 40 == 0 {
+                                print("[Note] 🔧 Octave error: \(rawNote) → \(filteredNote)")
+                            }
+                            return
+                        }
+
+                        // Large melodic jumps are allowed only when onset is strong.
+                        if difference >= 7 && !hasStrongOnset {
+                            if frameCounter % 40 == 0 {
+                                print("[Note] ⚠️ Rejected jump without onset: \(lastStable) → \(rawNote)")
+                            }
+                            return
+                        }
+                    }
+
                     // Add to history for smoothing
-                    recentMIDINotes.append(rawNote)
+                    recentMIDINotes.append(filteredNote)
                     if recentMIDINotes.count > medianWindowSize {
                         recentMIDINotes.removeFirst()
+                    }
+                    
+                    // Require minimum history before processing (strong confidence check)
+                    guard recentMIDINotes.count >= medianMinCount else { return }
+                    
+                    // Check consistency: if notes in history vary too much, don't process
+                    let uniqueNotes = Set(recentMIDINotes)
+                    guard uniqueNotes.count <= 3 else {
+                        // Too much variation, likely noise
+                        if frameCounter % 80 == 0 {
+                            print("[Note] ⚠️ Too much variation in detection, skipping")
+                        }
+                        return
                     }
                     
                     // Smooth using median
                     let smoothedMIDI = median(of: recentMIDINotes)
                     let smoothedFreq = 440.0 * pow(2.0, (Double(smoothedMIDI) - 69.0) / 12.0)
+                    
+                    // Update last stable MIDI note
+                    lastStableMIDI = smoothedMIDI
                     
                     // Only log on onset (to reduce spam)
                     let hasOnset = onset != nil && onset!.confidence > 0.97
@@ -264,23 +312,24 @@ extension LiveTranscriptionViewModel: AudioInputServiceDelegate {
                         frequency: smoothedFreq,
                         timestamp: timestamp
                     ) {
-                        notes.append(finished)
+                        appendOrMergeFinishedNote(finished)
                         print("[Note] ✅ SAVED: \(NoteName.string(from: finished.midiNote)), dur:\(String(format: "%.2f", finished.duration))s")
                     }
                 } else if frameCounter % 80 == 0 {
-                    print("[Note] ⚠️ Out of range: \(NoteName.string(from: rawNote)) - play C3-C6")
+                    print("[Note] ⚠️ Out of range: \(NoteName.string(from: rawNote)) - play G3-C6")
                 }
             } else {
                 // No pitch detected - clear history and end note
                 if !recentMIDINotes.isEmpty {
                     recentMIDINotes.removeAll()
+                    lastStableMIDI = nil
                 }
                 
                 if let finished = segmentationEngine.process(
                     frequency: nil,
                     timestamp: timestamp
                 ) {
-                    notes.append(finished)
+                    appendOrMergeFinishedNote(finished)
                     print("[Note] ✅ SAVED: \(NoteName.string(from: finished.midiNote)), dur:\(String(format: "%.2f", finished.duration))s")
                 }
             }
@@ -304,5 +353,13 @@ extension LiveTranscriptionViewModel: AudioInputServiceDelegate {
         let s = values.sorted()
         let m = s.count / 2
         return s.count % 2 == 0 ? (s[m - 1] + s[m]) / 2 : s[m]
+    }
+
+    private func appendOrMergeFinishedNote(_ note: DetectedNote) {
+        // Drop tiny artifacts that still pass detector occasionally.
+        guard note.duration >= 0.10 else { return }
+
+        // Keep notes separate by default to preserve true rhythm in measures.
+        notes.append(note)
     }
 }

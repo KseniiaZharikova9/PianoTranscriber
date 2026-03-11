@@ -44,7 +44,7 @@ final class PianoGateDetector: NSObject, @unchecked Sendable {
     // MARK: - Configuration
 
     // Moderate gate: filter non-piano while still letting real notes through.
-    private let minConfidence: Double = 0.6
+    private let minConfidence: Double = 0.45
 
     /// Gate stays open this many seconds after the last positive detection.
     private let holdDuration: TimeInterval = 0.6
@@ -158,7 +158,7 @@ extension PianoGateDetector: SNResultsObserving {
 
         // Open the gate when piano confidence beats the threshold AND speech
         // confidence is not dominant.
-        let strongPiano = pianoOnlyScore >= 0.35
+        let strongPiano = pianoOnlyScore >= 0.25
         let strongMusic = pianoScore >= minConfidence && pianoScore > speechScore * 1.5
         let positiveFrame = strongPiano || strongMusic
         if positiveFrame { lastPositiveTime = now }

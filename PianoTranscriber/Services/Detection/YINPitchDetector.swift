@@ -59,9 +59,9 @@ final class YINPitchDetector: PitchDetector, @unchecked Sendable {
         let halfLength = frameCount / 2
         let samples    = Array(UnsafeBufferPointer(start: channelData, count: frameCount))
 
-        // Gate on RMS — piano is quiet but 0.005 still filters near-silence
+        // Gate on RMS — allow quieter playing while still filtering silence.
         let rms = computeRMS(samples, count: halfLength)
-        guard rms > 0.005 else { return nil }
+        guard rms > 0.002 else { return nil }
 
         // Lag bounds
         let minLag = max(2, Int(sampleRate / maxFrequency))

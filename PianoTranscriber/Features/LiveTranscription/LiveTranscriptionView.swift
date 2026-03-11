@@ -68,7 +68,7 @@ struct LiveTranscriptionView: View {
 
                     VStack(spacing: 1) {
                         Text(viewModel.currentNoteText)
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
+                            .font(.system(size: 28, weight: .bold, design: .monospaced))
                             .foregroundStyle(viewModel.currentMIDINote != nil ? .primary : .secondary)
                             .contentTransition(.numericText())
                             .animation(.easeInOut(duration: 0.1), value: viewModel.currentNoteText)
@@ -87,7 +87,7 @@ struct LiveTranscriptionView: View {
             StaffView(notes: viewModel.notes,
                       currentMIDINote: viewModel.currentMIDINote,
                       bpm: viewModel.bpm)
-                .padding(.horizontal, 12)
+                .frame(maxHeight: .infinity) // Allow staff to expand and use scrolling
 
             // ── Controls ─────────────────────────────────────────────────────
             HStack(spacing: 10) {
@@ -136,30 +136,8 @@ struct LiveTranscriptionView: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
-
-            Divider()
-
-            // ── Note list ─────────────────────────────────────────────────────
-            if viewModel.notes.isEmpty {
-                ContentUnavailableView(
-                    "No Notes Yet",
-                    systemImage: "pianokeys",
-                    description: Text("Press Start and play something.")
-                )
-                .frame(maxHeight: 180)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(viewModel.notes.reversed()) { note in
-                            NoteRowView(note: note)
-                            Divider().padding(.leading, 16)
-                        }
-                    }
-                }
-                .frame(maxHeight: 220)
-            }
         }
-        .frame(minWidth: 660, minHeight: 540)
+        .frame(minWidth: 900, minHeight: 600) // Increased size for better multi-line view
         .task {
             await viewModel.requestPermission()
         }
@@ -174,37 +152,3 @@ private func levelColor(_ level: Double) -> Color {
     return .green
 }
 
-// MARK: - Note row
-
-private struct NoteRowView: View {
-    let note: DetectedNote
-
-    var body: some View {
-        HStack(spacing: 0) {
-            // Staff position indicator dot
-            Circle()
-                .fill(Color.accentColor.opacity(0.7))
-                .frame(width: 6, height: 6)
-                .padding(.leading, 16)
-                .padding(.trailing, 10)
-
-            Text(NoteName.string(from: note.midiNote))
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .frame(width: 48, alignment: .leading)
-
-            Text(String(format: "%.1f Hz", note.frequency))
-                .font(.body.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 90, alignment: .leading)
-
-            Spacer()
-
-            let dur = note.endedAt - note.startedAt
-            Text(String(format: "%.2f s", dur))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.tertiary)
-                .padding(.trailing, 16)
-        }
-        .padding(.vertical, 7)
-    }
-}

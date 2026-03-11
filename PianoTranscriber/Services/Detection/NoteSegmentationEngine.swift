@@ -17,15 +17,23 @@ final class NoteSegmentationEngine {
     private var activeStartTime: TimeInterval = 0
     private var stableFrames = 0
     private var silenceFrames = 0
+    private var candidateMIDINote: Int?
+    private var candidateFrames = 0
 
     /// Minimum consecutive frames with the same MIDI note before it's considered stable.
-    private let minStableFrames = 1
+    private let minStableFrames = 4  // Balance: still catches short notes, but more stable for long notes
 
     /// Maximum consecutive silent frames before the active note is ended.
-    private let maxSilenceFrames = 6
+    private let maxSilenceFrames = 9  // More tolerant for quiet sustain tails
 
     /// Minimum note duration in seconds to emit (filters spurious detections).
-    private let minNoteDuration: TimeInterval = 0.01
+    private let minNoteDuration: TimeInterval = 0.12  // Filter micro-noise, keep musical durations
+
+    /// Treat tiny pitch jitter as the same held note.
+    private let pitchJitterTolerance: Int = 1
+
+    /// Require several consecutive frames before switching to a new note.
+    private let minChangeFrames = 3
 
     /// Process a single frame of pitch detection.
     /// Returns a finished `DetectedNote` when a note ends, or `nil` if the note is ongoing.
@@ -68,15 +76,32 @@ final class NoteSegmentationEngine {
             return nil
         }
 
-        // Same note as active — continue
-        if activeMIDINote == midiNote {
+        // Same note or tiny semitone jitter — continue current note.
+        if let current = activeMIDINote, abs(current - midiNote) <= pitchJitterTolerance {
+            candidateMIDINote = nil
+            candidateFrames = 0
             stableFrames += 1
             // Running average of frequency for better accuracy
-            activeFrequency = activeFrequency * 0.8 + frequency * 0.2
+            activeFrequency = activeFrequency * 0.85 + frequency * 0.15
             return nil
         }
 
-        // Different note detected — if the previous was stable, emit it
+        // Different pitch detected: require a short confirmation before switching.
+        if candidateMIDINote == midiNote {
+            candidateFrames += 1
+        } else {
+            candidateMIDINote = midiNote
+            candidateFrames = 1
+        }
+
+        guard candidateFrames >= minChangeFrames else {
+            return nil
+        }
+
+        candidateMIDINote = nil
+        candidateFrames = 0
+
+        // Confirmed note change — emit previous note if stable.
         if stableFrames >= minStableFrames, let currentNote = activeMIDINote {
             let duration = timestamp - activeStartTime
             let finishedNote: DetectedNote? = duration >= minNoteDuration
@@ -96,14 +121,14 @@ final class NoteSegmentationEngine {
             stableFrames = 1
 
             return finishedNote
-        } else {
-            // Previous wasn't stable enough — just switch to new note
-            activeMIDINote = midiNote
-            activeFrequency = frequency
-            activeStartTime = timestamp
-            stableFrames = 1
-            return nil
         }
+
+        // Previous note wasn't stable enough — replace it with the new one.
+        activeMIDINote = midiNote
+        activeFrequency = frequency
+        activeStartTime = timestamp
+        stableFrames = 1
+        return nil
     }
 
     func reset() {
@@ -112,5 +137,7 @@ final class NoteSegmentationEngine {
         activeStartTime = 0
         stableFrames = 0
         silenceFrames = 0
+        candidateMIDINote = nil
+        candidateFrames = 0
     }
 }
