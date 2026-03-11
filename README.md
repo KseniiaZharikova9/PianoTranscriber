@@ -25,16 +25,16 @@ The app listens to microphone input, detects notes, quantizes rhythm in 4/4, ren
 
 ```mermaid
 flowchart LR
-    A[AudioInputService\nAVAudioEngine tap] --> B[Pitch Detector\nYIN / FFT]
-    A --> C[PianoGateDetector\nSoundAnalysis]
-    A --> D[CoreMLNoteDetector\n(optional)]
+    A[AudioInputService<br/>AVAudioEngine tap] --> B[Pitch Detector<br/>YIN or FFT]
+    A --> C[PianoGateDetector<br/>SoundAnalysis]
+    A --> D[CoreMLNoteDetector<br/>Optional]
 
     B --> E[NoteSegmentationEngine]
     C --> E
     D --> E
 
     E --> F[LiveTranscriptionViewModel]
-    F --> G[StaffView\nnotation rendering]
+    F --> G[StaffView<br/>Notation Rendering]
     F --> H[MIDIExportService]
 ```
 
