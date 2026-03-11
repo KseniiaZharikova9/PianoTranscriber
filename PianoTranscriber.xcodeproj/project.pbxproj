@@ -6,14 +6,8 @@
 	objectVersion = 77;
 	objects = {
 
-/* Begin PBXBuildFile section */
-		F1A2B3C4D5E6F7A8B9C0D1E3 /* PianoNoteClassifier.mlmodel in Resources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7A8B9C0D1E2 /* PianoNoteClassifier.mlmodel */; };
-/* End PBXBuildFile section */
-
-
 /* Begin PBXFileReference section */
 		180A2DC02F60B67000EF820D /* PianoTranscriber.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PianoTranscriber.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F1A2B3C4D5E6F7A8B9C0D1E2 /* PianoNoteClassifier.mlmodel */ = {isa = PBXFileReference; lastKnownFileType = file.mlmodel; path = PianoNoteClassifier.mlmodel; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */

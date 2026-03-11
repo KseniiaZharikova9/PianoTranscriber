@@ -63,6 +63,10 @@ final class LiveTranscriptionViewModel {
     // YIN has better octave accuracy than FFT HPS in noisy environments.
     private let fftDetector: any PitchDetector = YINPitchDetector()
 
+    /// New Magenta-style detectors
+    private let onsetDetector = OnsetDetector()
+    private let polyphonicDetector = PolyphonicPitchDetector()
+
     /// Segments FFT detections → note list (used when CoreML model is absent).
     private let segmentationEngine = NoteSegmentationEngine()
     /// Segments CoreML note results → note list (used when model is present).
@@ -74,11 +78,14 @@ final class LiveTranscriptionViewModel {
     /// True after the SoundAnalysis analyzers are configured with the audio format.
     private var analysisConfigured = false
 
-    // MARK: - FFT smoothing (fallback when CoreML model absent)
+    /// Frame counter for debug logging (to reduce spam).
+    private var frameCounter = 0
 
+    // MARK: - FFT smoothing
+    
     private var recentMIDINotes: [Int] = []
-    private let medianWindowSize = 3
-    private let medianMinCount   = 1
+    private let medianWindowSize = 5  // Increased for better smoothing
+    private let medianMinCount   = 3  // Need at least 3 consistent readings
 
     // MARK: - Tempo
 
@@ -90,8 +97,9 @@ final class LiveTranscriptionViewModel {
         audioInputService.delegate = self
 
         // Gate callback
-        pianoGate.onGateChanged = { [weak self] isOpen, _ in
+        pianoGate.onGateChanged = { [weak self] isOpen, confidence in
             guard let self else { return }
+            print("[PianoGate] Gate \(isOpen ? "OPEN" : "CLOSED"), confidence=\(String(format: "%.2f", confidence))")
             self.pianoGateOpen = isOpen
         }
 
@@ -116,12 +124,20 @@ final class LiveTranscriptionViewModel {
     }
 
     func start() {
-        guard hasMicrophoneAccess else { return }
+        print("[LiveTranscription] Starting...")
+        print("[LiveTranscription] Microphone access: \(hasMicrophoneAccess)")
+        
+        guard hasMicrophoneAccess else {
+            print("[LiveTranscription] ❌ No microphone access!")
+            return
+        }
+        
         do {
             try audioInputService.start()
             isRunning = true
+            print("[LiveTranscription] ✅ Audio service started successfully")
         } catch {
-            print("[LiveTranscription] Failed to start audio: \(error)")
+            print("[LiveTranscription] ❌ Failed to start audio: \(error)")
             isRunning = false
         }
     }
@@ -180,6 +196,12 @@ extension LiveTranscriptionViewModel: AudioInputServiceDelegate {
             ? Double(time.sampleTime) / buffer.format.sampleRate
             : CACurrentMediaTime()
 
+        // ── Onset detection (Magenta-style) ──────────────────────────────────
+        let onset = onsetDetector.detectOnset(from: buffer, at: timestamp)
+        
+        // ── Polyphonic detection (for chords) ────────────────────────────────
+        let polyphonicPitches = polyphonicDetector.detectPitches(from: buffer)
+
         // ── SoundAnalysis lazy setup (once, on first buffer) ─────────────────
         Task { @MainActor in
             if !analysisConfigured {
@@ -193,6 +215,12 @@ extension LiveTranscriptionViewModel: AudioInputServiceDelegate {
 
         // ── Main actor: UI + note segmentation ───────────────────────────────
         Task { @MainActor in
+            // Debug: Log periodically (reduce spam)
+            frameCounter += 1
+            if frameCounter % 40 == 0 {  // Every ~500ms
+                print("[Audio] RMS=\(String(format: "%.4f", rms)), Signal=\(String(format: "%.3f", signalLevel)), Gate:\(pianoGateOpen ? "ON":"OFF")")
+            }
+            
             signalLevel        = min(signalLevel * 0.7 + Double(rms) * 3.0, 1.0)
             rawDetectionActive = rawFrequency != nil
 
@@ -206,34 +234,58 @@ extension LiveTranscriptionViewModel: AudioInputServiceDelegate {
                 currentMIDINote = nil
             }
 
-            // Note list: prefer gate, but allow recording when signal is clearly present.
-            let allowRecording = pianoGateOpen || signalLevel > 0.02
+            // Note recording: Simple and reliable approach
+            let allowRecording = (pianoGateOpen || signalLevel > 0.025) && signalLevel > 0.020
+            
             guard allowRecording else { return }
 
-            // FFT always drives the note list for real-time response.
-
-            if let midi = rawMIDI {
-                recentMIDINotes.append(midi)
-                if recentMIDINotes.count > medianWindowSize {
-                    recentMIDINotes.removeFirst()
+            // Use YIN detector frequency (what you see in live badge!) + onset for timing
+            if let rawFreq = rawFrequency, let rawNote = rawMIDI {
+                // Validate range: first octave area (C3-C6)
+                if rawNote >= 48 && rawNote <= 84 {
+                    // Add to history for smoothing
+                    recentMIDINotes.append(rawNote)
+                    if recentMIDINotes.count > medianWindowSize {
+                        recentMIDINotes.removeFirst()
+                    }
+                    
+                    // Smooth using median
+                    let smoothedMIDI = median(of: recentMIDINotes)
+                    let smoothedFreq = 440.0 * pow(2.0, (Double(smoothedMIDI) - 69.0) / 12.0)
+                    
+                    // Only log on onset (to reduce spam)
+                    let hasOnset = onset != nil && onset!.confidence > 0.97
+                    if hasOnset {
+                        print("[Note] 🎵 \(NoteName.string(from: smoothedMIDI)) (MIDI:\(smoothedMIDI))")
+                    }
+                    
+                    // Process through segmentation
+                    if let finished = segmentationEngine.process(
+                        frequency: smoothedFreq,
+                        timestamp: timestamp
+                    ) {
+                        notes.append(finished)
+                        print("[Note] ✅ SAVED: \(NoteName.string(from: finished.midiNote)), dur:\(String(format: "%.2f", finished.duration))s")
+                    }
+                } else if frameCounter % 80 == 0 {
+                    print("[Note] ⚠️ Out of range: \(NoteName.string(from: rawNote)) - play C3-C6")
                 }
-            } else if !recentMIDINotes.isEmpty {
-                recentMIDINotes.removeFirst()
+            } else {
+                // No pitch detected - clear history and end note
+                if !recentMIDINotes.isEmpty {
+                    recentMIDINotes.removeAll()
+                }
+                
+                if let finished = segmentationEngine.process(
+                    frequency: nil,
+                    timestamp: timestamp
+                ) {
+                    notes.append(finished)
+                    print("[Note] ✅ SAVED: \(NoteName.string(from: finished.midiNote)), dur:\(String(format: "%.2f", finished.duration))s")
+                }
             }
 
-            let smoothedMIDI: Int? = recentMIDINotes.count >= medianMinCount
-                ? median(of: recentMIDINotes) : nil
-
-            let smoothedFreq = smoothedMIDI.map {
-                440.0 * pow(2.0, (Double($0) - 69.0) / 12.0)
-            }
-
-            if let finished = segmentationEngine.process(
-                frequency: smoothedFreq,
-                timestamp: timestamp
-            ) {
-                notes.append(finished)
-            }
+            // Using YIN detector for pitch (simple and reliable!)
         }
     }
 
